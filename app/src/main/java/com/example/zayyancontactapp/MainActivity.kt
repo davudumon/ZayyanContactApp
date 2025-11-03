@@ -8,18 +8,22 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.zayyancontactapp.data.AppDatabase
+import com.example.zayyancontactapp.data.Contact
 import com.example.zayyancontactapp.databinding.ActivityMainBinding
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var adapter: ContactAdapter
 
-    private val contacts = mutableListOf(
-        Contact("Eden Hazard", "123-456-7890", "hazard@google.com"),
-    )
+    private val contactDao by lazy { AppDatabase.get(this).contactDao() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,13 +33,8 @@ class MainActivity : AppCompatActivity() {
         // === RecyclerView setup ===
         binding.contactList.layoutManager = LinearLayoutManager(this)
         adapter = ContactAdapter(
-            contacts,
             onEdit = { contact -> showEditDialog(contact) },
-            onDelete = { contact ->
-                contacts.remove(contact)
-                adapter.notifyDataSetChanged()
-                Toast.makeText(this, "Contact deleted", Toast.LENGTH_SHORT).show()
-            }
+            onDelete = { contact -> showConfirmDelete(contact)},
         )
         binding.contactList.adapter = adapter
 
@@ -48,6 +47,18 @@ class MainActivity : AppCompatActivity() {
 
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshList()
+    }
+
+
+    private fun refreshList(){
+        lifecycleScope.launch {
+            var items = withContext(Dispatchers.IO) { contactDao.getAll()}
+            adapter.setItems(items)
+         }
+    }
     // === Dialog Edit Contact ===
     private fun showEditDialog(contact: Contact) {
         val builder = AlertDialog.Builder(this)
@@ -71,22 +82,45 @@ class MainActivity : AppCompatActivity() {
         builder.setView(layout)
 
         builder.setPositiveButton("Save") { _, _ ->
-            val newContact = contact.copy(
-                name = nameInput.text.toString(),
-                phone = phoneInput.text.toString(),
-                email = emailInput.text.toString()
-            )
-            val index = contacts.indexOf(contact)
-            if (index != -1) {
-                contacts[index] = newContact
-                adapter.notifyItemChanged(index)
+            if (nameInput.text.toString().isNotBlank() && phoneInput.text.toString().isNotBlank() && emailInput.text.toString().isNotBlank()) {
+                val newContact = contact.copy(
+                    name = nameInput.text.toString().trim(),
+                    phone = phoneInput.text.toString().trim(),
+                    email = emailInput.text.toString().trim()
+                )
+                lifecycleScope.launch(Dispatchers.IO) {
+                    contactDao.update(newContact)
+
+                    withContext(Dispatchers.Main) { refreshList() }
+                }
                 Toast.makeText(this, "Contact updated", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Please fill all fields", Toast.LENGTH_SHORT).show()
             }
         }
         builder.setNegativeButton("Cancel", null)
         builder.show()
     }
 
+    private fun showConfirmDelete(contact: Contact) {
+        val builder = AlertDialog.Builder(this@MainActivity)
+        builder.setTitle("Delete ${contact.name}?")
+
+        builder.setPositiveButton("Delete") { dialog, which ->
+            lifecycleScope.launch(Dispatchers.IO) {
+                contactDao.delete(contact)
+                withContext(Dispatchers.Main) { refreshList() }
+            }
+            dialog.dismiss()
+        }
+
+        builder.setNeutralButton("Cancel") { dialog, _ ->
+            dialog.dismiss()
+        }
+
+        val dialog = builder.create()
+        dialog.show()
+    }
     // === Dialog Tambah Contact ===
     private fun showAddContactDialog() {
         val builder = AlertDialog.Builder(this)
@@ -110,14 +144,15 @@ class MainActivity : AppCompatActivity() {
         builder.setView(layout)
 
         builder.setPositiveButton("Add") { _, _ ->
-            val name = nameInput.text.toString()
-            val phone = phoneInput.text.toString()
-            val email = emailInput.text.toString()
+            val name = nameInput.text.toString().trim()
+            val phone = phoneInput.text.toString().trim()
+            val email = emailInput.text.toString().trim()
 
             if (name.isNotBlank() && phone.isNotBlank() && email.isNotBlank()) {
-                val newContact = Contact(name, phone, email)
-                contacts.add(newContact)
-                adapter.notifyItemInserted(contacts.size - 1)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    contactDao.insert(Contact(name = name, phone = phone, email = email))
+                    withContext(Dispatchers.Main) { refreshList() }
+                }
                 Toast.makeText(this, "Contact added", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Please fill all fields", Toast.LENGTH_SHORT).show()
